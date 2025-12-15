@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Оффлайн карты с векторными тайлами</title>
+    
+    <!-- MapLibre GL JS -->
+    <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+        }
+        
+        #map {
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        .control-panel {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: white;
+            padding: 15px;
+            border-radius: 5px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            z-index: 1000;
+            max-width: 300px;
+        }
+        
+        .control-panel h3 {
+            margin-bottom: 10px;
+            font-size: 16px;
+        }
+        
+        .control-panel button {
+            width: 100%;
+            padding: 10px;
+            margin: 5px 0;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        
+        .control-panel button:hover {
+            background: #45a049;
+        }
+        
+        .control-panel button:disabled {
+            background: #cccccc;
+            cursor: not-allowed;
+        }
+        
+        .control-panel .status {
+            margin-top: 10px;
+            padding: 8px;
+            background: #f0f0f0;
+            border-radius: 3px;
+            font-size: 12px;
+            min-height: 40px;
+        }
+        
+        .selection-box {
+            position: absolute;
+            border: 2px dashed #4CAF50;
+            background: rgba(76, 175, 80, 0.1);
+            pointer-events: none;
+            z-index: 999;
+            display: none;
+        }
+        
+        .loading {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #4CAF50;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-left: 10px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    {% csrf_token %}
+    <div id="map"></div>
+    <div class="selection-box" id="selectionBox"></div>
+    
+    <div class="control-panel">
+        <h3>Управление картой</h3>
+        <button id="selectAreaBtn">Выбрать область</button>
+        <button id="downloadBtn" disabled>Загрузить данные OSM</button>
+        <button id="cancelBtn" style="display: none; background: #f44336;">Отменить выбор</button>
+        <div class="status" id="status">Готов к работе</div>
+    </div>
+
+    <script>
+        const tileserverUrl = '{{ tileserver_url }}';
+        let map;
+        let isSelecting = false;
+        let startPoint = null;
+        let selectionBox = document.getElementById('selectionBox');
+        let selectAreaBtn = document.getElementById('selectAreaBtn');
+        let downloadBtn = document.getElementById('downloadBtn');
+        let cancelBtn = document.getElementById('cancelBtn');
+        let statusDiv = document.getElementById('status');
+        let currentBbox = null;
+
+        // URL tileserver для браузера (уже настроен в settings)
+        const tileserverBrowserUrl = tileserverUrl;
+        
+        // Инициализация карты
+        map = new maplibregl.Map({
+            container: 'map',
+            style: {
+                version: 8,
+                sources: {
+                    'openmaptiles': {
+                        type: 'vector',
+                        url: `${tileserverBrowserUrl}/data/v3.json`
+                    }
+                },
+                layers: [
+                    {
+                        id: 'background',
+                        type: 'background',
+                        paint: {
+                            'background-color': '#f8f8f8'
+                        }
+                    },
+                    {
+                        id: 'water',
+                        type: 'fill',
+                        source: 'openmaptiles',
+                        'source-layer': 'water',
+                        paint: {
+                            'fill-color': '#a0c8f0'
+                        }
+                    },
+                    {
+                        id: 'landcover',
+                        type: 'fill',
+                        source: 'openmaptiles',
+                        'source-layer': 'landcover',
+                        paint: {
+                            'fill-color': '#f0f0d8'
+                        }
+                    },
+                    {
+                        id: 'landuse',
+                        type: 'fill',
+                        source: 'openmaptiles',
+                        'source-layer': 'landuse',
+                        paint: {
+                            'fill-color': '#d8e8c8'
+                        }
+                    },
+                    {
+                        id: 'park',
+                        type: 'fill',
+                        source: 'openmaptiles',
+                        'source-layer': 'park',
+                        paint: {
+                            'fill-color': '#c8e8a0'
+                        }
+                    },
+                    {
+                        id: 'boundary',
+                        type: 'line',
+                        source: 'openmaptiles',
+                        'source-layer': 'boundary',
+                        paint: {
+                            'line-color': '#888',
+                            'line-width': 1
+                        }
+                    },
+                    {
+                        id: 'road',
+                        type: 'line',
+                        source: 'openmaptiles',
+                        'source-layer': 'transportation',
+                        paint: {
+                            'line-color': '#fff',
+                            'line-width': 1
+                        }
+                    },
+                    {
+                        id: 'road-case',
+                        type: 'line',
+                        source: 'openmaptiles',
+                        'source-layer': 'transportation',
+                        paint: {
+                            'line-color': '#bbb',
+                            'line-width': 2
+                        }
+                    },
+                    {
+                        id: 'building',
+                        type: 'fill',
+                        source: 'openmaptiles',
+                        'source-layer': 'building',
+                        paint: {
+                            'fill-color': '#ddd'
+                        }
+                    },
+                    {
+                        id: 'place-labels',
+                        type: 'symbol',
+                        source: 'openmaptiles',
+                        'source-layer': 'place',
+                        layout: {
+                            'text-field': '{name}',
+                            'text-font': ['Open Sans Regular'],
+                            'text-size': 12
+                        },
+                        paint: {
+                            'text-color': '#333'
+                        }
+                    }
+                ]
+            },
+            center: [37.6173, 55.7558], // Москва по умолчанию
+            zoom: 10
+        });
+
+        map.addControl(new maplibregl.NavigationControl());
+
+        // Загрузка стиля из API (если доступен)
+        fetch('/api/style/')
+            .then(response => response.json())
+            .then(style => {
+                if (style.sources && style.layers && style.layers.length > 0) {
+                    // Заменяем URL источника на правильный для браузера
+                    if (style.sources.openmaptiles) {
+                        style.sources.openmaptiles.url = `${tileserverBrowserUrl}/data/v3.json`;
+                    }
+                    map.setStyle(style);
+                }
+            })
+            .catch(err => console.log('Используется стиль по умолчанию:', err));
+
+        // Обработчики выбора области
+        selectAreaBtn.addEventListener('click', () => {
+            isSelecting = true;
+            map.getCanvas().style.cursor = 'crosshair';
+            selectAreaBtn.disabled = true;
+            cancelBtn.style.display = 'block';
+            statusDiv.textContent = 'Нажмите и перетащите для выбора области';
+        });
+
+        cancelBtn.addEventListener('click', () => {
+            cancelSelection();
+        });
+
+        map.on('mousedown', (e) => {
+            if (!isSelecting) return;
+            
+            startPoint = e.point;
+            selectionBox.style.display = 'block';
+            updateSelectionBox(e.point, e.point);
+        });
+
+        map.on('mousemove', (e) => {
+            if (!isSelecting || !startPoint) return;
+            updateSelectionBox(startPoint, e.point);
+        });
+
+        map.on('mouseup', (e) => {
+            if (!isSelecting || !startPoint) return;
+            
+            const endPoint = e.point;
+            const startLngLat = map.unproject(startPoint);
+            const endLngLat = map.unproject(endPoint);
+            
+            currentBbox = [
+                Math.min(startLngLat.lng, endLngLat.lng),
+                Math.min(startLngLat.lat, endLngLat.lat),
+                Math.max(startLngLat.lng, endLngLat.lng),
+                Math.max(startLngLat.lat, endLngLat.lat)
+            ];
+            
+            isSelecting = false;
+            map.getCanvas().style.cursor = '';
+            selectAreaBtn.disabled = false;
+            downloadBtn.disabled = false;
+            cancelBtn.style.display = 'none';
+            statusDiv.textContent = `Область выбрана: ${currentBbox[0].toFixed(4)}, ${currentBbox[1].toFixed(4)} - ${currentBbox[2].toFixed(4)}, ${currentBbox[3].toFixed(4)}`;
+        });
+
+        function updateSelectionBox(start, end) {
+            const minX = Math.min(start.x, end.x);
+            const maxX = Math.max(start.x, end.x);
+            const minY = Math.min(start.y, end.y);
+            const maxY = Math.max(start.y, end.y);
+            
+            selectionBox.style.left = minX + 'px';
+            selectionBox.style.top = minY + 'px';
+            selectionBox.style.width = (maxX - minX) + 'px';
+            selectionBox.style.height = (maxY - minY) + 'px';
+        }
+
+        function cancelSelection() {
+            isSelecting = false;
+            startPoint = null;
+            currentBbox = null;
+            map.getCanvas().style.cursor = '';
+            selectionBox.style.display = 'none';
+            selectAreaBtn.disabled = false;
+            downloadBtn.disabled = true;
+            cancelBtn.style.display = 'none';
+            statusDiv.textContent = 'Готов к работе';
+        }
+
+        // Загрузка данных через OverpassAPI
+        downloadBtn.addEventListener('click', async () => {
+            if (!currentBbox) return;
+            
+            downloadBtn.disabled = true;
+            statusDiv.innerHTML = 'Загрузка данных OSM... <span class="loading"></span>';
+            
+            try {
+                const response = await fetch('/api/download-area/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getCSRFToken()
+                    },
+                    body: JSON.stringify({ bbox: currentBbox })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    statusDiv.textContent = `Данные загружены: ${data.filename}`;
+                    downloadBtn.disabled = false;
+                    alert('Данные успешно загружены! Файл сохранен: ' + data.filename);
+                } else {
+                    statusDiv.textContent = 'Ошибка: ' + (data.error || 'Неизвестная ошибка');
+                    downloadBtn.disabled = false;
+                    alert('Ошибка загрузки: ' + (data.error || 'Неизвестная ошибка'));
+                }
+            } catch (error) {
+                statusDiv.textContent = 'Ошибка: ' + error.message;
+                downloadBtn.disabled = false;
+                alert('Ошибка загрузки: ' + error.message);
+            }
+        });
+
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+
+        // Получение CSRF токена из cookie или meta тега
+        function getCSRFToken() {
+            const token = getCookie('csrftoken');
+            if (token) return token;
+            const metaTag = document.querySelector('meta[name=csrf-token]');
+            if (metaTag) return metaTag.getAttribute('content');
+            const csrfInput = document.querySelector('[name=csrfmiddlewaretoken]');
+            if (csrfInput) return csrfInput.value;
+            return null;
+        }
+    </script>
+</body>
+</html>
+

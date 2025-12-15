@@ -1,0 +1,34 @@
+{
+  "options": {
+    "paths": {
+      "root": "/data",
+      "fonts": "/data/fonts",
+      "sprites": "/data/sprites",
+      "styles": "/data/styles",
+      "mbtiles": "/data"
+    },
+    "serveAllFonts": true,
+    "serveAllStyles": true,
+    "serveStaticMaps": true,
+    "maxzoom": 14,
+    "maxsize": 2048,
+    "pbfAlias": "pbf"
+  },
+  "data": {
+    "v3": {
+      "mbtiles": "v3.mbtiles"
+    }
+  },
+  "styles": {
+    "basic": {
+      "style": "basic.json",
+      "tilejson": {
+        "bounds": [-180, -85, 180, 85],
+        "minzoom": 0,
+        "maxzoom": 14
+      }
+    }
+  }
+}
+
+
